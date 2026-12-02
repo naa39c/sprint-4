@@ -1,0 +1,141 @@
+package solitaire.model;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.lang.reflect.Field;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class SolitaireModelTest {
+
+	private SolitaireModel model;
+
+	@BeforeEach
+	void setUp() {
+		model = new ManualGame(SolitaireModel.BoardType.ENGLISH, 7);
+	}
+
+	@Test
+	void testInitialBoardSetup() {
+		assertEquals(SolitaireModel.EMPTY, model.getCell(3, 3), "Center should be empty.");
+		assertEquals(SolitaireModel.INVALID, model.getCell(0, 0), "Corner should be invalid.");
+		assertEquals(SolitaireModel.PEG, model.getCell(3, 2), "Playable spaces should have pegs.");
+	}
+
+	@Test
+	void testValidMoveExecution() {
+		assertTrue(model.isValidMove(3, 1, 3, 3), "Move should be valid.");
+		assertTrue(model.makeMove(3, 1, 3, 3), "Move should execute successfully.");
+
+		assertEquals(SolitaireModel.EMPTY, model.getCell(3, 1), "Starting position should be empty.");
+		assertEquals(SolitaireModel.EMPTY, model.getCell(3, 2), "Jumped peg should be removed.");
+		assertEquals(SolitaireModel.PEG, model.getCell(3, 3), "Destination should have a peg.");
+	}
+
+	@Test
+	void testInvalidDiagonalMoveIsRejectedWithoutChangingBoard() {
+		int[][] originalBoard = new int[7][7];
+		for (int row = 0; row < 7; row++) {
+			for (int col = 0; col < 7; col++) {
+				originalBoard[row][col] = model.getCell(row, col);
+			}
+		}
+
+		boolean result = model.makeMove(1, 3, 3, 5);
+		assertFalse(result, "A diagonal move should be rejected.");
+
+		for (int row = 0; row < 7; row++) {
+			for (int col = 0; col < 7; col++) {
+				assertEquals(originalBoard[row][col], model.getCell(row, col),
+						"Board changed at row " + row + ", col " + col);
+			}
+		}
+	}
+
+	@Test
+	void testIsGameOverWhenNoValidJumpsRemain() throws Exception {
+		int[][] customBoard = new int[7][7];
+
+		for (int row = 0; row < 7; row++) {
+			for (int col = 0; col < 7; col++) {
+				customBoard[row][col] = SolitaireModel.INVALID;
+			}
+		}
+
+		customBoard[1][3] = SolitaireModel.PEG;
+		customBoard[3][3] = SolitaireModel.EMPTY;
+		customBoard[5][3] = SolitaireModel.PEG;
+		customBoard[3][1] = SolitaireModel.PEG;
+		customBoard[3][5] = SolitaireModel.PEG;
+
+		Field boardField = SolitaireModel.class.getDeclaredField("gameBoard");
+		boardField.setAccessible(true);
+		boardField.set(model, customBoard);
+
+		assertTrue(model.isGameOver(), "Game should be over when no valid jumps remain.");
+	}
+
+	@Test
+	void testRandomizeBoardChangesState() {
+		ManualGame manualModel = (ManualGame) model;
+		int initialPegCount = 0;
+		for (int r = 0; r < 7; r++) {
+			for (int c = 0; c < 7; c++) {
+				if (manualModel.getCell(r, c) == SolitaireModel.PEG)
+					initialPegCount++;
+			}
+		}
+
+		manualModel.randomizeBoard();
+
+		int newPegCount = 0;
+		for (int r = 0; r < 7; r++) {
+			for (int c = 0; c < 7; c++) {
+				if (manualModel.getCell(r, c) == SolitaireModel.PEG)
+					newPegCount++;
+			}
+		}
+		assertNotEquals(initialPegCount, newPegCount, "Randomize should alter the total number of pegs on the board.");
+	}
+
+	@Test
+	void testAutomatedGameExecutesValidMove() {
+		AutomatedGame autoGame = new AutomatedGame(model);
+		boolean moveWasMade = autoGame.makeAutomatedMove();
+		assertTrue(moveWasMade, "The AI should successfully find and execute at least one valid starting move.");
+	}
+
+	// --- New Sprint 4 Record & Replay Tests ---
+
+	@Test
+	void testManualAndRandomizeEventsAreLoggedForRecording() {
+		ManualGame manualModel = (ManualGame) model;
+		manualModel.makeMove(3, 1, 3, 3);
+		manualModel.randomizeBoard();
+
+		List<String> log = manualModel.getEventLog();
+		assertEquals(2, log.size(), "Event log should record both the move and the randomization.");
+		assertEquals("MOVE:3,1,3,3", log.get(0));
+		assertTrue(log.get(1).startsWith("RAND:"), "Randomize event should serialize board state.");
+
+		// Verify serialized board can be replayed onto a fresh board
+		ManualGame replayTarget = new ManualGame(SolitaireModel.BoardType.ENGLISH, 7);
+		replayTarget.applySerializedBoard(log.get(1).substring(5));
+		for (int r = 0; r < 7; r++) {
+			for (int c = 0; c < 7; c++) {
+				assertEquals(manualModel.getCell(r, c), replayTarget.getCell(r, c),
+						"Replayed randomized cell mismatch at (" + r + "," + c + ")");
+			}
+		}
+	}
+
+	@Test
+	void testAutomatedMovesAreLoggedForRecording() {
+		AutomatedGame autoGame = new AutomatedGame(model);
+		assertTrue(autoGame.makeAutomatedMove());
+		List<String> log = autoGame.getEventLog();
+		assertEquals(1, log.size(), "Automated move should be recorded in eventLog.");
+		assertTrue(log.get(0).startsWith("MOVE:"));
+	}
+}
